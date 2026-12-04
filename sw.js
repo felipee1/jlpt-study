@@ -1,6 +1,6 @@
 /* Service worker — gerado por build-sw.py (não edite sw.js à mão; edite sw.template.js).
    Funciona offline: arquivos do site em cache na instalação; áudios baixados em segundo plano. */
-const VERSION = "7bc0d583e2";
+const VERSION = "290200dbba";
 const CORE = [
  "./",
  "./css/style.css",
@@ -12,8 +12,13 @@ const CORE = [
  "./data/vocab-1.js",
  "./data/vocab-2.js",
  "./data/vocab-3.js",
+ "./img/r12-q28.png",
  "./index.html",
  "./js/app.js",
+ "./js/firebase-config.js",
+ "./js/firebase.js",
+ "./js/practice.js",
+ "./js/suggestions.js",
  "./js/vocab.js",
  "./manifest.webmanifest",
  "./media/fonts/n5-mincho-Regular.woff2",
@@ -22,6 +27,7 @@ const CORE = [
  "./media/icons/favicon-32.png",
  "./media/icons/icon-192.png",
  "./media/icons/icon-512.png",
+ "./media/icons/icon.svg",
  "./media/icons/maskable-512.png",
  "./media/img/L12-1-1.png",
  "./media/img/L12-1-3.png",
@@ -50,7 +56,8 @@ const CORE = [
  "./media/img/V09-6.png",
  "./media/img/V12-27.png",
  "./media/img/V12-28.png",
- "./media/img/bmc-qr.png"
+ "./media/img/bmc-qr.png",
+ "./media/img/painappuru-logo.jpg"
 ];
 const MEDIA = [
  "./media/audio/L12-1-1.mp3",

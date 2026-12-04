@@ -1,0 +1,166 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId} (matches request.auth.uid)
+    // Fields:
+    //   - history: list (required, max 500 items) - completed mock exam attempts
+    //   - practice: list (required, max 500 items) - free-practice sessions
+    //   - seen: map (required, max 2000 entries) - seen question counts
+    //   - vocab: map (required, max 3000 entries) - vocabulary SRS/stats
+    //   - settings: map (required, max 30 entries) - user preferences
+    //   - current: map | null (required, max 30 entries if map) - in-progress exam
+    //   - meta: map (required) - sync metadata:
+    //       - currentClearedAt: number >= 0
+    //       - settingsUpdatedAt: number >= 0
+    //       - deletedHistory: list (max 200 items)
+    //       - deletedPractice: list (max 200 items)
+    //   - updatedAt: timestamp (required, must equal request.time)
+    //
+    // Collection: suggestions
+    // Document ID: {suggestionId} (auto-generated)
+    // Fields (no PII stored; public community board):
+    //   - title: string (required, 3..120 chars, immutable)
+    //   - category: string (required, enum, immutable)
+    //   - description: string (required, 5..1000 chars, immutable)
+    //   - authorUid: string (required, 1..128 chars, immutable, == request.auth.uid on create)
+    //   - authorName: string (required, 1..80 chars, immutable)
+    //   - status: string (required, enum, must be 'nova' on create, immutable by clients)
+    //   - votesCount: int (required, 0..5000, == voterUids.size())
+    //   - voterUids: list (required, max 5000 items, atomic +1/-1 by authenticated user)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidList(list, maxSize) {
+      return list is list && list.size() <= maxSize;
+    }
+
+    function isValidMapSize(mapData, maxSize) {
+      return mapData is map && mapData.size() <= maxSize;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+    function isValidUserMeta(meta) {
+      return meta is map
+        && meta.keys().hasOnly(['currentClearedAt', 'settingsUpdatedAt', 'deletedHistory', 'deletedPractice'])
+        && meta.keys().hasAll(['currentClearedAt', 'settingsUpdatedAt', 'deletedHistory', 'deletedPractice'])
+        && meta.currentClearedAt is number && meta.currentClearedAt >= 0
+        && meta.settingsUpdatedAt is number && meta.settingsUpdatedAt >= 0
+        && isValidList(meta.deletedHistory, 200)
+        && isValidList(meta.deletedPractice, 200);
+    }
+
+    function isValidUserProgress(data) {
+      return hasOnlyAllowedFields(['history', 'practice', 'seen', 'vocab', 'settings', 'current', 'meta', 'updatedAt'])
+        && hasRequiredFields(['history', 'practice', 'seen', 'vocab', 'settings', 'current', 'meta', 'updatedAt'])
+        && isValidList(data.history, 500)
+        && isValidList(data.practice, 500)
+        && isValidMapSize(data.seen, 2000)
+        && isValidMapSize(data.vocab, 3000)
+        && isValidMapSize(data.settings, 30)
+        && (data.current == null || isValidMapSize(data.current, 30))
+        && isValidUserMeta(data.meta)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSuggestion(data) {
+      return hasOnlyAllowedFields(['title', 'category', 'description', 'authorUid', 'authorName', 'status', 'votesCount', 'voterUids', 'createdAt'])
+        && hasRequiredFields(['title', 'category', 'description', 'authorUid', 'authorName', 'status', 'votesCount', 'voterUids', 'createdAt'])
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 1000
+        && data.category in ['feature', 'content', 'ui', 'bug', 'other']
+        && data.status in ['nova', 'analise', 'planejada', 'implementada']
+        && data.votesCount is int && data.votesCount >= 0 && data.votesCount <= 5000
+        && isValidList(data.voterUids, 5000)
+        && data.voterUids.size() == data.votesCount
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVoteToggle() {
+      return (
+        !(request.auth.uid in resource.data.voterUids)
+        && request.auth.uid in request.resource.data.voterUids
+        && request.resource.data.voterUids.hasAll(resource.data.voterUids)
+        && request.resource.data.voterUids.size() == resource.data.voterUids.size() + 1
+        && request.resource.data.votesCount == resource.data.votesCount + 1
+      ) || (
+        request.auth.uid in resource.data.voterUids
+        && !(request.auth.uid in request.resource.data.voterUids)
+        && resource.data.voterUids.hasAll(request.resource.data.voterUids)
+        && request.resource.data.voterUids.size() == resource.data.voterUids.size() - 1
+        && request.resource.data.votesCount == resource.data.votesCount - 1
+      );
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Personal study progress (mock exams, free practice, vocabulary, settings)
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isValidUserProgress(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Public community feature-request board (no PII)
+    match /suggestions/{suggestionId} {
+      allow read: if true;
+
+      allow create: if isAuthenticated()
+        && isValidSuggestion(request.resource.data)
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.status == 'nova'
+        && request.resource.data.votesCount == 1
+        && request.resource.data.voterUids == [request.auth.uid]
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if isAuthenticated()
+        && isValidSuggestion(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['voterUids', 'votesCount'])
+        && areImmutableFieldsUnchanged(['title', 'category', 'description', 'authorUid', 'authorName', 'status', 'createdAt'])
+        && isValidVoteToggle();
+
+      allow delete: if isAuthenticated()
+        && resource.data.authorUid == request.auth.uid;
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

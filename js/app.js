@@ -56,10 +56,21 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   /* ---------- storage ---------- */
+  const SYNC_KEYS = new Set([LS_HIST, LS_CUR, LS_SET, LS_SEEN, "n5sim.meta.v1"]);
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { toast("Não foi possível salvar no localStorage."); } },
-    del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+    set(k, v) {
+      try {
+        localStorage.setItem(k, JSON.stringify(v));
+        if (SYNC_KEYS.has(k) && window.N5Cloud) window.N5Cloud.scheduleSync();
+      } catch (e) { toast("Não foi possível salvar no localStorage."); }
+    },
+    del(k) {
+      try {
+        localStorage.removeItem(k);
+        if (SYNC_KEYS.has(k) && window.N5Cloud) window.N5Cloud.scheduleSync();
+      } catch (e) {}
+    }
   };
   const history = () => store.get(LS_HIST, []);
   const settings = () => Object.assign({ mode: "exam", shuffle: false, rate: 0.9, source: "mix", theme: "auto", furi: true, autoNext: true }, store.get(LS_SET, {}));
@@ -263,23 +274,48 @@
 
   /* ---------- router ---------- */
   let timerId = null;
-  function clearTimers() { if (timerId) clearInterval(timerId); timerId = null; TTS.stop(); listenCtl.cancel(); }
+  let activeTimer = null; // { cur, sec, endAt, running }
+  function flushActiveTimer() {
+    if (!activeTimer || !activeTimer.running) return null;
+    const { cur, sec, endAt } = activeTimer;
+    const left = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+    cur.remaining[sec.id] = left;
+    cur.timeUsed[sec.id] = sec.minutes * 60 - left;
+    cur.paused = true;
+    cur.pausedAt = new Date().toISOString();
+    cur.updatedAt = Date.now();
+    activeTimer = null;
+    saveCur(cur);
+    return cur;
+  }
+  function clearTimers() {
+    if (activeTimer && activeTimer.running) flushActiveTimer();
+    activeTimer = null;
+    if (timerId) clearInterval(timerId);
+    timerId = null;
+    TTS.stop();
+    listenCtl.cancel();
+    if (window.N5Practice && window.N5Practice.cleanup) window.N5Practice.cleanup();
+  }
   applyPrefs();
   const fbtn = document.getElementById("furiBtn");
   if (fbtn) fbtn.onclick = () => { saveSet({ furi: settings().furi === false }); applyPrefs(); syncPrefRadios(); };
   const tbtn = document.getElementById("themeBtn");
   if (tbtn) tbtn.onclick = () => { const order = ["auto", "light", "dark"]; const t = settings().theme || "auto"; saveSet({ theme: order[(order.indexOf(t) + 1) % 3] }); applyPrefs(); syncPrefRadios(); toast("Tema: " + ({ auto: "automático", light: "claro", dark: "escuro" })[settings().theme]); };
   function syncPrefRadios() { const st = settings(); document.querySelectorAll("input[name=theme]").forEach((i) => (i.checked = i.value === (st.theme || "auto"))); document.querySelectorAll("input[name=furi]").forEach((i) => (i.checked = (i.value === "1") === (st.furi !== false))); }
+  function currentViewName() { return (location.hash.replace(/^#\/?/, "").split("/")[0]) || "home"; }
   function route() {
     clearTimers();
     const h = location.hash.replace(/^#\/?/, "");
     const [view, arg] = h.split("/");
-    const navKey = ["dashboard", "vocab"].includes(view) ? view : "home";
+    const navKey = ["dashboard", "vocab", "practice", "suggestions"].includes(view) ? view : "home";
     document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === navKey));
     if (view === "exam") return viewExam();
     if (view === "result" && arg) return viewResult(arg);
-    if (view === "dashboard") return viewDashboard();
+    if (view === "dashboard") return viewDashboard(arg);
     if (view === "vocab") return window.viewVocab(mount, el);
+    if (view === "practice" && window.viewPractice) return window.viewPractice(mount, el, arg);
+    if (view === "suggestions" && window.viewSuggestions) return window.viewSuggestions(mount, el);
     return viewHome();
   }
   window.addEventListener("hashchange", route);
@@ -305,6 +341,39 @@
   document.addEventListener("focusin", (e) => { if (e.target.matches("input[type=text], input:not([type]), textarea")) document.body.classList.add("kb-open"); });
   document.addEventListener("focusout", () => setTimeout(() => { if (!document.activeElement || !document.activeElement.matches("input[type=text], input:not([type]), textarea")) document.body.classList.remove("kb-open"); }, 60));
 
+  function resumeBannerHTML(cur) {
+    if (!cur) return "";
+    const ex = getExam(cur);
+    if (!ex) return "";
+    const sec = ex.sections[cur.secIndex] || ex.sections[0];
+    const secItems = flatten(ex).filter((i) => i.s === sec);
+    const done = secItems.filter((i) => cur.answers[i.id] !== undefined).length;
+    const rem = mmss(cur.remaining && cur.remaining[sec.id] != null ? cur.remaining[sec.id] : sec.minutes * 60);
+    const badge = cur.paused ? `<span class="pill gold">Pausada</span>` : `<span class="pill coral">Em andamento</span>`;
+    return `<div class="resume postit postit-yellow">
+      <div>
+        <div class="row" style="gap:8px;margin-bottom:4px"><b class="hand">${esc(ex.title)}</b>${badge}</div>
+        <div class="small muted">Seção ${cur.secIndex + 1}/3: ${esc(sec.pt)} · ${done}/${secItems.length} resp. · ${rem} restantes</div>
+      </div>
+      <div class="resume-actions">
+        <button class="btn ghost sm" id="discard">Descartar</button>
+        <button class="btn primary sm" id="resume">Continuar ${icon("arrow")}</button>
+      </div>
+    </div>`;
+  }
+
+  function cloudSetHTML() {
+    const c = window.N5Cloud ? window.N5Cloud.getState() : { configured: false };
+    if (!c.configured) {
+      return `<div class="set"><div><b>Sincronização na nuvem (Firebase)</b><span class="d">Ainda não configurada neste projeto. Veja <code>FIREBASE_SETUP.md</code> para ativar login com Google.</span></div><button class="btn sm" id="cloudSetBtn">Como configurar</button></div>`;
+    }
+    if (!c.user) {
+      return `<div class="set"><div><b>Conta Google e nuvem</b><span class="d">Entre para sincronizar simulados, provas pausadas, treino livre e vocabulário entre aparelhos.</span></div><button class="btn sm primary" id="cloudSetBtn">${icon("user")}Entrar com Google</button></div>`;
+    }
+    const syncTxt = c.syncStatus === "syncing" ? "Sincronizando…" : c.lastSyncAt ? `Sincronizado às ${new Date(c.lastSyncAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "Conectado";
+    return `<div class="set"><div><b>Conta Google conectada</b><span class="d">${esc(c.user.displayName)} (${esc(c.user.email)}) · ${esc(syncTxt)}</span></div><button class="btn sm" id="cloudSetBtn">Gerenciar conta</button></div>`;
+  }
+
   /* ================= HOME ================= */
   function viewHome() {
     const st = settings();
@@ -318,22 +387,58 @@
     const randDone = hist.filter((h) => h.spec);
     const bestR = randDone.length ? Math.max(...randDone.map((d) => d.score.total)) : null;
     const lastAtt = hist.length ? hist[hist.length - 1] : null;
+    const secPillCls = { vocab: "coral", grammar: "lav", listening: "mint" };
     const fixedCards = EXAMS.map((ex) => {
       const its = flatten(ex);
       const done = hist.filter((h) => h.examId === ex.id);
       const best = done.length ? Math.max(...done.map((d) => d.score.total)) : null;
       return `<div class="sheet exam-card">
         <h3>${esc(ex.title)}</h3><div class="muted small">${esc(ex.subtitle)}</div>
-        <div class="sections">${ex.sections.map((s) => `<span class="pill">${esc(s.pt)} · ${s.minutes} min · ${its.filter((i) => i.s === s).length}</span>`).join("")}</div>
+        <div class="sections">${ex.sections.map((s) => `<span class="pill ${secPillCls[s.id] || ""}">${esc(s.pt)} · ${s.minutes} min · ${its.filter((i) => i.s === s).length}</span>`).join("")}</div>
         <div class="row"><button class="btn" data-start="${ex.id}">Começar ${esc(ex.title)}</button><span class="spacer"></span>
         <span class="small muted">${done.length ? `${done.length}× · melhor <b>${best}</b>/180` : "Ainda não feita"}</span></div></div>`;
     }).join("");
+    const tips = [
+      ["<ruby>頑張<rt>がんば</rt></ruby>って！", "“Faça o seu melhor!” — o rei abacaxi tá torcendo por você."],
+      ["<ruby>毎日<rt>まいにち</rt></ruby><ruby>少<rt>すこ</rt></ruby>しずつ！", "“Um pouco todos os dias!” — constância vale mais que maratona."],
+      ["<ruby>継続<rt>けいぞく</rt></ruby>は<ruby>力<rt>ちから</rt></ruby>なり！", "“Persistência é força!” — continue firme no seu caderno JLPT."]
+    ];
+    const tip = tips[new Date().getDate() % tips.length];
+    const postitSlot1 = cur
+      ? resumeBannerHTML(cur)
+      : `<div class="postit postit-yellow sensei-tip">
+          <div>
+            <div class="row" style="gap:6px;margin-bottom:4px"><span class="hand" style="font-weight:800;font-size:.95rem">TREINO SOB DEMANDA</span><span class="pill gold">Livre</span></div>
+            <div class="small muted">Pratique questões isoladas de listening, leitura, gramática ou vocabulário no seu ritmo.</div>
+          </div>
+          <div class="resume-actions"><a class="btn primary sm" href="#/practice">${icon("target")}Abrir treino livre</a></div>
+        </div>`;
     const node = el(`<section>
-      <div class="page-head"><h1>Simulado JLPT N5</h1>
-      <p>Vocabulário (20 min), gramática e leitura (40 min) e listening (30 min), cronometrados como na prova. No fim: nota estimada de 0 a 180 e todas as alternativas comentadas.</p></div>
-      ${cur ? `<div class="resume"><div><b>Prova em andamento</b><div class="small muted">${esc(getExamTitle(cur))} · seção ${cur.secIndex + 1} de 3</div></div><span class="spacer"></span><button class="btn ghost sm" id="discard">Descartar</button><button class="btn primary" id="resume">Continuar ${icon("arrow")}</button></div>` : ""}
-      <div class="sheet start-sheet">
-        <h2>Prova aleatória</h2>
+      <div class="sheet-ink washi hero-card">
+        <div class="sticker-mascot">
+          <img class="hero-logo" src="media/img/painappuru-logo.jpg" alt="Painappuru Sensei" width="180" height="180">
+        </div>
+        <div class="hero-copy">
+          <div class="hero-kicker">
+            <span class="pill gold">JLPT N5</span>
+            <span class="small muted" lang="ja">パイナップル先生</span>
+          </div>
+          <h1 class="hand">Caderno de simulados <span class="hl hl-coral">JLPT</span></h1>
+          <p>Vocabulário (20 min), gramática e leitura (40 min) e listening (30 min), cronometrados como na prova oficial. No fim: nota estimada de 0 a 180 e todas as alternativas comentadas.</p>
+        </div>
+      </div>
+      <div class="postit-row">
+        ${postitSlot1}
+        <div class="postit postit-mint sensei-tip">
+          <div>
+            <div class="hand small muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.04em">Dica do Sensei</div>
+            <div class="jp-phrase" lang="ja">${tip[0]}</div>
+          </div>
+          <div class="small" style="color:var(--ink-2)">${tip[1]}</div>
+        </div>
+      </div>
+      <div class="sheet-ink start-sheet">
+        <h2 class="hand"><span class="hl hl-gold">Prova aleatória</span></h2>
         <p>Uma prova nova a cada vez, na estrutura oficial do N5. O sorteio prioriza questões oficiais e as que você ainda não viu.</p>
         <div class="facts">
           <div><b>${qCount(units)}</b><span>questões no banco</span></div>
@@ -355,6 +460,7 @@
       <div class="grid g2">${fixedCards}</div>
       <h2>Configurações</h2>
       <div class="sheet settings">
+        ${cloudSetHTML()}
         <div class="set"><div><b>Modo da prova</b><span class="d">Exame: o áudio toca uma vez e avança sozinho. Treino: pode repetir e avançar quando quiser.</span></div>
           <div class="seg"><label><input type="radio" name="mode" value="exam" ${st.mode === "exam" ? "checked" : ""}>Exame</label><label><input type="radio" name="mode" value="train" ${st.mode === "train" ? "checked" : ""}>Treino</label></div></div>
         <div class="set"><div><b>Tema</b><span class="d">Automático segue o celular.</span></div>
@@ -374,7 +480,14 @@
     node.querySelector("#startRandom").onclick = () => startExam({ spec: generateSpec(settings().source) });
     node.querySelectorAll("input[name=src]").forEach((i) => i.onchange = () => saveSet({ source: i.value }));
     const r = node.querySelector("#resume"); if (r) r.onclick = () => go("#/exam");
-    const d = node.querySelector("#discard"); if (d) d.onclick = () => { if (confirm("Descartar a prova em andamento?")) { store.del(LS_CUR); route(); } };
+    const d = node.querySelector("#discard"); if (d) d.onclick = () => { if (confirm("Descartar a prova em andamento?")) { store.del(LS_CUR); window.N5Cloud && window.N5Cloud.recordCurrentCleared(); route(); } };
+    const csb = node.querySelector("#cloudSetBtn");
+    if (csb) csb.onclick = () => {
+      if (!window.N5Cloud) return;
+      const cs = window.N5Cloud.getState();
+      if (cs.configured && !cs.user) window.N5Cloud.signInGoogle();
+      else window.N5Cloud.openAccountModal();
+    };
     node.querySelectorAll("input[name=mode]").forEach((i) => i.onchange = () => saveSet({ mode: i.value }));
     node.querySelectorAll("input[name=autoNext]").forEach((i) => i.onchange = () => saveSet({ autoNext: i.value === "1" }));
     node.querySelectorAll("input[name=shuffle]").forEach((i) => i.onchange = () => saveSet({ shuffle: i.value === "1" }));
@@ -398,7 +511,7 @@
     };
     upd(); setTimeout(upd, 800);
   }
-  function saveSet(p) { store.set(LS_SET, Object.assign(settings(), p)); }
+  function saveSet(p) { store.set(LS_SET, Object.assign(settings(), p)); window.N5Cloud && window.N5Cloud.recordSettingsUpdated(); }
 
   function startExam(base) {
     const cur = store.get(LS_CUR, null);
@@ -407,7 +520,7 @@
     const orders = {};
     if (st.shuffle) flatten(ex).forEach((it) => { if (canShuffle(it)) orders[it.id] = perm(it.q.o.length); });
     const remaining = {}; ex.sections.forEach((s) => (remaining[s.id] = s.minutes * 60));
-    store.set(LS_CUR, { examId: base.examId || null, spec: base.spec || null, startedAt: new Date().toISOString(), settings: st, secIndex: 0, phase: "intro", remaining, answers: {}, orders, timeUsed: {}, lpos: 0, introDone: {} });
+    store.set(LS_CUR, { examId: base.examId || null, spec: base.spec || null, startedAt: new Date().toISOString(), updatedAt: Date.now(), paused: false, settings: st, secIndex: 0, phase: "intro", remaining, answers: {}, orders, timeUsed: {}, lpos: 0, introDone: {} });
     go("#/exam");
   }
 
@@ -419,10 +532,11 @@
     if (!ex) { store.del(LS_CUR); return go("#/"); }
     const sec = ex.sections[cur.secIndex];
     if (cur.phase === "intro") return renderSectionIntro(cur, ex, sec);
+    if (cur.phase === "running" && cur.paused) return renderPaused(cur, ex, sec);
     if (sec.listening) return renderListening(cur, ex, sec);
     return renderBooklet(cur, ex, sec);
   }
-  const saveCur = (cur) => store.set(LS_CUR, cur);
+  const saveCur = (cur) => { cur.updatedAt = Date.now(); store.set(LS_CUR, cur); };
   const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
   function renderSectionIntro(cur, ex, sec) {
@@ -438,20 +552,62 @@
       ${first ? "" : `<p>Intervalo: o tempo desta seção só começa quando você tocar em começar.</p>`}
       ${sec.listening ? `<p>${audioN} de ${items.length} questões com áudio oficial; as demais usam a voz japonesa do aparelho. Cada áudio toca ${cur.settings.mode === "exam" ? "uma única vez e avança sozinho" : "e pode ser repetido (modo treino)"}. A transcrição só aparece na correção. Use fones.</p>
         <p><button class="btn" id="tv">${icon("volume")}Testar o som</button></p><div id="vi" class="small muted"></div>` : `<p>As questões aparecem como no caderno de prova. Responda em qualquer ordem; a folha de respostas no topo mostra o que falta.</p>`}
-      <div class="row" style="justify-content:center;margin-top:18px"><button class="btn ghost" id="quit">Abandonar prova</button><button class="btn primary" id="go">Começar ${esc(sec.pt.toLowerCase())} ${icon("arrow")}</button></div>
+      <div class="row" style="justify-content:center;margin-top:18px"><button class="btn ghost" id="quit">Abandonar prova</button><button class="btn" id="saveExit">Salvar e sair</button><button class="btn primary" id="go">Começar ${esc(sec.pt.toLowerCase())} ${icon("arrow")}</button></div>
     </section>`);
-    node.querySelector("#go").onclick = () => { cur.phase = "running"; saveCur(cur); viewExam(); };
+    node.querySelector("#go").onclick = () => { cur.phase = "running"; cur.paused = false; saveCur(cur); viewExam(); };
+    node.querySelector("#saveExit").onclick = () => { cur.paused = true; cur.pausedAt = new Date().toISOString(); saveCur(cur); toast("Prova salva. Você pode continuar depois."); go("#/"); };
     node.querySelector("#quit").onclick = quitExam;
     const tv = node.querySelector("#tv");
     if (tv) { tv.onclick = () => TTS.play([["F", "これは テストです。よく きこえますか。"], ["M", "はい、よく きこえます。"]]); showVoiceInfo(node.querySelector("#vi")); }
     mount(node);
   }
-  function quitExam() { if (confirm("Abandonar a prova? As respostas não serão salvas.")) { store.del(LS_CUR); go("#/"); } }
+  function renderPaused(cur, ex, sec) {
+    const items = flatten(ex).filter((i) => i.s === sec);
+    const done = items.filter((i) => cur.answers[i.id] !== undefined).length;
+    const pausedTxt = cur.pausedAt ? new Date(cur.pausedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "";
+    const node = el(`<section class="sheet break pause-screen">
+      <div class="sec-ico">${icon("pause")}</div>
+      <div class="muted small">${esc(ex.title)} · seção ${cur.secIndex + 1} de ${ex.sections.length}</div>
+      <h1>Prova pausada</h1>
+      <div class="meta"><span><b>${esc(sec.pt)}</b></span><span>${done}/${items.length} resp.</span><span>${icon("clock")} ${mmss(cur.remaining[sec.id])}</span></div>
+      <p>Seu progresso e o tempo restante foram salvos${pausedTxt ? ` em ${esc(pausedTxt)}` : ""}. Você pode fechar o app ou voltar mais tarde para continuar de onde parou.</p>
+      <div class="row" style="justify-content:center;margin-top:18px">
+        <button class="btn ghost" id="quit">Abandonar prova</button>
+        <button class="btn" id="homeBtn">Voltar ao início</button>
+        <button class="btn primary" id="resumeBtn">Retomar prova ${icon("arrow")}</button>
+      </div>
+    </section>`);
+    node.querySelector("#resumeBtn").onclick = () => { cur.paused = false; delete cur.pausedAt; saveCur(cur); viewExam(); };
+    node.querySelector("#homeBtn").onclick = () => go("#/");
+    node.querySelector("#quit").onclick = quitExam;
+    mount(node);
+  }
+  function pauseActiveExam(cur, ex, sec) {
+    if (activeTimer && activeTimer.running) flushActiveTimer();
+    else {
+      cur.paused = true;
+      cur.pausedAt = new Date().toISOString();
+      saveCur(cur);
+    }
+    activeTimer = null;
+    clearTimers();
+    renderPaused(cur, ex, sec);
+  }
+  function quitExam() {
+    if (confirm("Abandonar a prova? As respostas não serão salvas.")) {
+      activeTimer = null;
+      clearTimers();
+      store.del(LS_CUR);
+      window.N5Cloud && window.N5Cloud.recordCurrentCleared();
+      go("#/");
+    }
+  }
 
   function startTimer(cur, sec, onTick, onEnd) {
     if (timerId) clearInterval(timerId);              /* nunca dois relógios ao mesmo tempo */
     /* conta pelo relógio real: prazo final fixo, restante = prazo − agora (não acumula erro nem acelera) */
     const endAt = Date.now() + cur.remaining[sec.id] * 1000;
+    activeTimer = { cur, sec, endAt, running: true };
     let shown = cur.remaining[sec.id];
     const step = () => {
       const left = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
@@ -460,7 +616,7 @@
       cur.remaining[sec.id] = left;
       cur.timeUsed[sec.id] = sec.minutes * 60 - left;
       saveCur(cur); onTick(left);
-      if (left <= 0) { clearInterval(timerId); timerId = null; onEnd(); }
+      if (left <= 0) { activeTimer = null; clearInterval(timerId); timerId = null; onEnd(); }
     };
     timerId = setInterval(step, 250);
   }
@@ -469,6 +625,7 @@
       <span class="timer" id="timer" role="timer" aria-label="Tempo restante">${icon("clock")}<span id="timerTxt">${mmss(cur.remaining[sec.id])}</span></span>
       <div class="sec-name"><b>${esc(sec.pt)}</b><span id="cnt">0/${total}</span></div>
       <span class="spacer"></span>
+      <button class="btn sm" id="pauseBtn" aria-label="Pausar prova">${icon("pause")}<span class="hide-sm">Pausar</span></button>
       ${opts.sheet === false ? "" : `<button class="btn sm" id="sheetBtn" aria-expanded="false" aria-controls="answerSheet" aria-label="Folha de respostas">${icon("grid")}<span class="hide-sm">Folha</span></button>`}
       <button class="btn sm primary" id="finish">Encerrar</button>
     </div>
@@ -479,15 +636,23 @@
 
   function finishSection(cur, ex) {
     const sec = ex.sections[cur.secIndex];
+    if (activeTimer && activeTimer.running) {
+      const left = Math.max(0, Math.ceil((activeTimer.endAt - Date.now()) / 1000));
+      cur.remaining[sec.id] = left;
+    }
     cur.timeUsed[sec.id] = sec.minutes * 60 - cur.remaining[sec.id];
+    activeTimer = null;
     clearTimers();
-    if (cur.secIndex < ex.sections.length - 1) { cur.secIndex++; cur.phase = "intro"; cur.lpos = 0; saveCur(cur); viewExam(); }
+    if (cur.secIndex < ex.sections.length - 1) { cur.secIndex++; cur.phase = "intro"; cur.paused = false; cur.lpos = 0; saveCur(cur); viewExam(); }
     else finishExam(cur, ex);
   }
   function finishExam(cur, ex) {
+    activeTimer = null;
+    clearTimers();
     const sc = score(ex, cur.answers);
     const att = { id: Date.now().toString(36), examId: cur.examId, spec: cur.spec, examTitle: ex.title, date: new Date().toISOString(), startedAt: cur.startedAt, mode: cur.settings.mode, answers: cur.answers, orders: cur.orders, timeUsed: cur.timeUsed, score: sc };
     const h = history(); h.push(att); store.set(LS_HIST, h); store.del(LS_CUR);
+    window.N5Cloud && window.N5Cloud.recordCurrentCleared();
     markSeen(ex);
     go("#/result/" + att.id);
   }
@@ -562,6 +727,7 @@
       nav.querySelectorAll("a").forEach((a) => a.classList.toggle("done", cur.answers[a.dataset.id] !== undefined));
       if (!sheet.hidden) drawSheet();
     }
+    node.querySelector("#pauseBtn").onclick = () => pauseActiveExam(cur, ex, sec);
     node.querySelector("#finish").onclick = () => {
       const left = items.filter((i) => cur.answers[i.id] === undefined).length;
       if (!confirm(left ? `Ainda há ${left} questão(ões) sem resposta. Encerrar a seção mesmo assim?` : "Encerrar esta seção? Não será possível voltar.")) return;
@@ -578,6 +744,7 @@
   function renderListening(cur, ex, sec) {
     const items = flatten(ex).filter((i) => i.s === sec);
     const node = el(`<section>${examHeader(cur, ex, sec, items.length, { sheet: false })}<div id="lq"></div></section>`);
+    node.querySelector("#pauseBtn").onclick = () => pauseActiveExam(cur, ex, sec);
     node.querySelector("#finish").onclick = () => { if (confirm("Encerrar o listening? As questões não respondidas ficam em branco.")) finishSection(cur, ex); };
     mount(node);
     const train = cur.settings.mode === "train";
@@ -748,10 +915,30 @@
   }
 
   /* ================= DASHBOARD ================= */
-  function viewDashboard() {
+  function viewDashboard(tabArg) {
+    const tab = tabArg === "practice" ? "practice" : "exams";
     const h = history().slice().sort((a, b) => a.date.localeCompare(b.date));
-    const node = el(`<section><div class="page-head"><h1>Progresso</h1><p>Sua evolução prova a prova, salva só neste aparelho.</p></div><div id="dash"></div></section>`);
+    const prac = store.get("n5sim.practice.v1", []);
+    const cs = window.N5Cloud ? window.N5Cloud.getState() : { configured: false };
+    const cloudInfo = cs.configured
+      ? (cs.user ? `Sincronizado com ${esc(cs.user.displayName)}.` : `Salvo neste aparelho · <a href="#" id="dashLogin">entrar com Google</a> para sincronizar.`)
+      : "Sua evolução prova a prova, salva neste aparelho.";
+    const node = el(`<section>
+      <div class="page-head"><h1 class="hand">Meu <span class="hl hl-lav">Progresso</span></h1><p>${cloudInfo}</p></div>
+      <div class="dash-tabs" role="tablist" aria-label="Tipo de progresso">
+        <a href="#/dashboard" class="${tab === "exams" ? "on" : ""}" role="tab" aria-selected="${tab === "exams"}">Simulados (${h.length})</a>
+        <a href="#/dashboard/practice" class="${tab === "practice" ? "on" : ""}" role="tab" aria-selected="${tab === "practice"}">Treino livre (${prac.length})</a>
+      </div>
+      <div id="dash"></div>
+    </section>`);
+    const dl = node.querySelector("#dashLogin");
+    if (dl) dl.onclick = (e) => { e.preventDefault(); window.N5Cloud && window.N5Cloud.signInGoogle(); };
     const d = node.querySelector("#dash");
+    if (tab === "practice") {
+      if (window.renderPracticeAnalytics) window.renderPracticeAnalytics(d, el);
+      mount(node);
+      return;
+    }
     if (!h.length) {
       d.appendChild(el(`<div class="sheet empty">${icon("chart")}<p>Nenhuma prova feita ainda. Termine um simulado e a evolução aparece aqui.</p><a class="btn primary" href="#/">Escolher prova</a></div>`));
       d.appendChild(el(`<div class="row" style="margin-top:16px"><button class="btn sm" id="imp">Importar histórico (JSON)</button></div>`));
@@ -779,12 +966,12 @@
     const rows = h.slice().reverse().map((a) => `<tr><td>${new Date(a.date).toLocaleDateString("pt-BR")} <span class="muted small">${new Date(a.date).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span></td><td>${esc(a.examTitle)}</td><td class="hide-sm">${a.score.lk}/120</td><td class="hide-sm">${a.score.l}/60</td><td><b>${a.score.total}</b>/180</td><td>${a.score.pass ? '<span class="pill ok">Aprovado</span>' : '<span class="pill bad">Reprovado</span>'}</td><td style="white-space:nowrap"><a class="btn sm" href="#/result/${a.id}">Correção</a> <button class="btn sm ghost" data-del="${a.id}" aria-label="Excluir tentativa">${icon("x")}</button></td></tr>`).join("");
     d.appendChild(el(`<div class="sheet" style="overflow-x:auto;padding:6px 10px"><table class="hist"><thead><tr><th>Data</th><th>Prova</th><th class="hide-sm">Ling. + leitura</th><th class="hide-sm">Listening</th><th>Total</th><th>Resultado</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`));
     d.appendChild(el(`<div class="row" style="margin-top:16px"><button class="btn sm" id="exp">Exportar histórico (JSON)</button><button class="btn sm" id="imp">Importar</button><span class="spacer"></span><button class="btn sm ghost" id="clr">Apagar todo o histórico</button></div>`));
-    d.querySelectorAll("[data-del]").forEach((b) => b.onclick = () => { if (confirm("Excluir esta tentativa?")) { store.set(LS_HIST, history().filter((x) => x.id !== b.dataset.del)); route(); } });
+    d.querySelectorAll("[data-del]").forEach((b) => b.onclick = () => { if (confirm("Excluir esta tentativa?")) { store.set(LS_HIST, history().filter((x) => x.id !== b.dataset.del)); window.N5Cloud && window.N5Cloud.recordDeletion("history", b.dataset.del); route(); } });
     node.querySelector("#exp").onclick = () => {
-      const blob = new Blob([JSON.stringify({ history: history(), seen: store.get(LS_SEEN, {}) }, null, 1)], { type: "application/json" });
-      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `jlpt-n5-historico-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+      const blob = new Blob([JSON.stringify({ version: 2, history: history(), seen: store.get(LS_SEEN, {}), practice: store.get("n5sim.practice.v1", []), vocab: store.get("n5sim.vocab.v1", {}) }, null, 1)], { type: "application/json" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `painappuru-sensei-historico-${new Date().toISOString().slice(0, 10)}.json`; a.click();
     };
-    node.querySelector("#clr").onclick = () => { if (confirm("Apagar TODO o histórico? Isso não pode ser desfeito.")) { store.del(LS_HIST); store.del(LS_SEEN); route(); } };
+    node.querySelector("#clr").onclick = () => { if (confirm("Apagar TODO o histórico de simulados? Isso não pode ser desfeito.")) { history().forEach((x) => window.N5Cloud && window.N5Cloud.recordDeletion("history", x.id)); store.del(LS_HIST); store.del(LS_SEEN); route(); } };
     mount(node); bindImport(node);
   }
   function bindImport(node) {
@@ -794,13 +981,24 @@
       inp.onchange = async () => {
         try {
           let data = JSON.parse(await inp.files[0].text());
-          let seenIn = null;
-          if (!Array.isArray(data)) { seenIn = data.seen || null; data = data.history; }
+          let seenIn = null, pracIn = null, vocIn = null;
+          if (!Array.isArray(data)) { seenIn = data.seen || null; pracIn = data.practice || null; vocIn = data.vocab || null; data = data.history; }
           if (!Array.isArray(data)) throw new Error();
           const cur = history(); const ids = new Set(cur.map((x) => x.id));
           const add = data.filter((x) => x && x.id && x.score && !ids.has(x.id));
           store.set(LS_HIST, cur.concat(add));
           if (seenIn) { const s = store.get(LS_SEEN, {}); Object.entries(seenIn).forEach(([k, v]) => (s[k] = Math.max(s[k] || 0, v))); store.set(LS_SEEN, s); }
+          if (Array.isArray(pracIn)) {
+            const cp = store.get("n5sim.practice.v1", []); const pids = new Set(cp.map((x) => x.id));
+            const padd = pracIn.filter((x) => x && x.id && !pids.has(x.id));
+            if (padd.length) { store.set("n5sim.practice.v1", cp.concat(padd)); window.N5Cloud && window.N5Cloud.scheduleSync(); }
+          }
+          if (vocIn && typeof vocIn === "object") {
+            const cv = store.get("n5sim.vocab.v1", {});
+            Object.entries(vocIn).forEach(([k, v]) => { if (!cv[k] || (v && (v.t || 0) > (cv[k].t || 0))) cv[k] = v; });
+            store.set("n5sim.vocab.v1", cv);
+            window.N5Cloud && window.N5Cloud.scheduleSync();
+          }
           toast(`${add.length} tentativa(s) importada(s).`); route();
         } catch (e) { toast("Arquivo inválido."); }
       };
@@ -880,6 +1078,50 @@
     });
   }
 
-  window.addEventListener("beforeunload", () => TTS.stop());
+  window.N5App = {
+    SECTIONS, TYPES, TYPE_LABELS, SPEAKER, SPEAKER_PT,
+    BANK, bankUnits, qCount, fmt, esc, el, icon, toast,
+    store, settings, canShuffle, perm, playQuestion, TTS, AUDIO,
+    mmss, go, route, scrollToEl, showVoiceInfo
+  };
+
+  function updateAuthButton() {
+    const btn = document.getElementById("authBtn");
+    if (!btn || !window.N5Cloud) return;
+    const cs = window.N5Cloud.getState();
+    const dotCls = !cs.configured ? "off" : cs.syncStatus === "error" ? "warn" : cs.user ? "ok" : "off";
+    if (cs.user) {
+      const ini = (cs.user.displayName || "E").charAt(0).toUpperCase();
+      btn.innerHTML = (cs.user.photoURL
+        ? `<img class="avatar" src="${esc(cs.user.photoURL)}" alt="" referrerpolicy="no-referrer">`
+        : `<span class="avatar fallback">${esc(ini)}</span>`) + `<i class="sync-dot ${dotCls}" aria-hidden="true"></i>`;
+      btn.title = `${cs.user.displayName} · Sincronização na nuvem`;
+    } else {
+      btn.innerHTML = `${icon("user")}<i class="sync-dot ${dotCls}" aria-hidden="true"></i>`;
+      btn.title = cs.configured ? "Entrar com Google" : "Conta e sincronização";
+    }
+    btn.setAttribute("aria-label", btn.title);
+  }
+
+  const abtn = document.getElementById("authBtn");
+  if (abtn) abtn.onclick = () => window.N5Cloud && window.N5Cloud.openAccountModal();
+
+  if (window.N5Cloud) {
+    window.N5Cloud.onChange((cs, reason) => {
+      updateAuthButton();
+      if (reason === "sync_done" || reason === "auth") {
+        applyPrefs();
+        const v = currentViewName();
+        if (["home", "dashboard", "suggestions"].includes(v)) route();
+      }
+    });
+    window.N5Cloud.init();
+    updateAuthButton();
+  }
+
+  window.addEventListener("beforeunload", () => {
+    if (activeTimer && activeTimer.running) flushActiveTimer();
+    TTS.stop();
+  });
   route();
 })();

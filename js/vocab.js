@@ -7,7 +7,7 @@
   const LS_VSET = "n5sim.vocabset.v1";
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const get = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
-  const set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  const set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); if (k === LS_VOC && window.N5Cloud) window.N5Cloud.scheduleSync(); } catch (e) {} };
 
   const WORDS = String(window.VOCAB_RAW || "").split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
     const [w, r, m, e, ex, tr] = l.split("|").map((x) => (x || "").trim());

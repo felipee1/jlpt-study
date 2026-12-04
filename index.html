@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>JLPT N5 · Simulado</title>
-<meta name="description" content="Simulado do JLPT N5 com provas aleatórias, listening oficial, correção comentada, treino de vocabulário e dashboard de evolução.">
+<title>Painappuru Sensei · Caderno JLPT</title>
+<meta name="description" content="Painappuru Sensei — Caderno de simulados e treino de JLPT com provas aleatórias, listening oficial, correção comentada, vocabulário e evolução na nuvem.">
 <script>
 /* tema e furigana antes da primeira pintura (sem piscar) */
 (function () {
@@ -17,15 +17,16 @@
 </script>
 <link rel="preload" href="media/fonts/n5-mincho-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/style.css">
+<link rel="icon" type="image/svg+xml" href="media/icons/icon.svg">
 <link rel="icon" type="image/png" href="media/icons/favicon-32.png">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1a1d22" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f1ebe0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131217" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="media/icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="JLPT N5">
+<meta name="apple-mobile-web-app-title" content="Painappuru Sensei">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -50,28 +51,61 @@
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9.5h16M4 14.5h16M9.5 4v16"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.7.5 1.2 1.3 1.3 2.1h4.4c.1-.8.6-1.6 1.3-2.1A6 6 0 0 0 12 3z"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .7-7.9A5.5 5.5 0 0 0 7.2 8.7 4.2 4.2 0 0 0 7 18z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 14l6-6 6 6"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
 </svg>
 <header class="topbar">
-  <a class="brand" href="#/" aria-label="JLPT N5 — início">
-    <span class="brand-mark" aria-hidden="true"><i></i><i class="f"></i><i></i></span>
-    <span>JLPT N5 <small lang="ja">模擬試験</small></span>
+  <a class="brand" href="#/" aria-label="Painappuru Sensei — início">
+    <span class="brand-icon" aria-hidden="true">
+      <svg width="26" height="26" viewBox="0 0 120 120" fill="none">
+        <path d="M47 36 L49 24 L56 30 L60 21 L64 30 L71 24 L73 36 Z" fill="#ffd447" stroke="#2b2630" stroke-width="4.5"/>
+        <rect x="30" y="38" width="60" height="68" rx="28" fill="#fbd867" stroke="#2b2630" stroke-width="5"/>
+        <circle cx="48" cy="65" r="10" fill="#fff" stroke="#2b2630" stroke-width="4"/>
+        <circle cx="72" cy="65" r="10" fill="#fff" stroke="#2b2630" stroke-width="4"/>
+        <circle cx="48" cy="65" r="3.5" fill="#2b2630"/>
+        <circle cx="72" cy="65" r="3.5" fill="#2b2630"/>
+        <path d="M54 79 C57 83, 63 83, 66 79" stroke="#2b2630" stroke-width="4" stroke-linecap="round"/>
+      </svg>
+    </span>
+    <span class="brand-text">
+      <strong class="hand">Painappuru Sensei</strong>
+      <small lang="ja">パイナップル先生 · JLPT</small>
+    </span>
   </a>
   <nav aria-label="Principal">
     <a href="#/" data-nav="home"><svg class="ico"><use href="#i-sheet"/></svg>Provas</a>
+    <a href="#/practice" data-nav="practice"><svg class="ico"><use href="#i-target"/></svg>Treino</a>
     <a href="#/vocab" data-nav="vocab"><svg class="ico"><use href="#i-book"/></svg>Vocabulário</a>
     <a href="#/dashboard" data-nav="dashboard"><svg class="ico"><use href="#i-chart"/></svg>Progresso</a>
+    <a href="#/suggestions" data-nav="suggestions"><svg class="ico"><use href="#i-bulb"/></svg>Sugestões</a>
     <a class="nav-bmc bmc-btn" href="https://buymeacoffee.com/thepineapplekingdom" target="_blank" rel="noopener"><svg class="ico"><use href="#i-coffee"/></svg>Apoiar</a>
   </nav>
   <div class="tools">
     <button class="iconbtn" id="installBtn" hidden title="Instalar o app"><svg class="ico"><use href="#i-download"/></svg></button>
     <button class="iconbtn" id="furiBtn" aria-pressed="true" title="Mostrar/ocultar furigana"><span class="furi-k" lang="ja">ふ</span></button>
     <button class="iconbtn" id="themeBtn" title="Tema"><svg class="ico"><use href="#i-auto"/></svg></button>
+    <button class="iconbtn auth-btn" id="authBtn" title="Conta Google e sincronização" aria-label="Conta Google e sincronização"><svg class="ico"><use href="#i-user"/></svg></button>
   </div>
 </header>
+<div class="level-bar" aria-label="Níveis JLPT">
+  <div class="level-bar-inner">
+    <span class="lvl-lbl">Nível:</span>
+    <span class="lvl-pill active">JLPT N5</span>
+    <span class="lvl-pill soon">N4 <small>em breve</small></span>
+    <span class="lvl-pill soon">N3</span>
+    <span class="lvl-pill soon">N2</span>
+    <span class="lvl-pill soon">N1</span>
+  </div>
+</div>
 <main id="app" tabindex="-1"></main>
 <footer class="foot">
-  <div class="support"><img src="media/img/bmc-qr.png" alt="QR code do Buy Me a Coffee" width="104" height="104"><div><b>O simulado te ajudou?</b><br>Você pode apoiar o projeto com um café.<br><a class="bmc-btn" href="https://buymeacoffee.com/thepineapplekingdom" target="_blank" rel="noopener"><svg class="ico"><use href="#i-coffee"/></svg>buymeacoffee.com/thepineapplekingdom</a></div></div>
-  <p>Questões oficiais: provas de exemplo do JLPT N5 (jlpt.jp — 2009, 2012 e 2018), com áudio e figuras oficiais do listening. Questões marcadas como “original” seguem o mesmo formato; o listening delas usa a voz japonesa do navegador. Resultados salvos só neste aparelho.</p>
+  <div class="support"><img src="media/img/bmc-qr.png" alt="QR code do Buy Me a Coffee" width="104" height="104"><div><b>O Painappuru Sensei te ajudou?</b><br>Você pode apoiar o projeto com um café para o rei abacaxi.<br><a class="bmc-btn" href="https://buymeacoffee.com/thepineapplekingdom" target="_blank" rel="noopener"><svg class="ico"><use href="#i-coffee"/></svg>buymeacoffee.com/thepineapplekingdom</a></div></div>
+  <p>Questões oficiais: provas de exemplo do JLPT N5 (jlpt.jp — 2009, 2012 e 2018), com áudio e figuras oficiais do listening. Questões marcadas como “original” seguem o mesmo formato; o listening delas usa a voz japonesa do navegador. Resultados salvos neste aparelho; entre com o Google para sincronizar na nuvem. <a href="#/suggestions">Tem uma ideia de melhoria? Envie uma sugestão.</a></p>
 </footer>
 <script src="data/simulado-a.js"></script>
 <script src="data/simulado-b.js"></script>
@@ -81,7 +115,11 @@
 <script src="data/vocab-1.js"></script>
 <script src="data/vocab-2.js"></script>
 <script src="data/vocab-3.js"></script>
+<script src="js/firebase-config.js"></script>
+<script src="js/firebase.js"></script>
 <script src="js/vocab.js"></script>
+<script src="js/practice.js"></script>
+<script src="js/suggestions.js"></script>
 <script src="js/app.js"></script>
 <script>
 if ("serviceWorker" in navigator) {

@@ -6,7 +6,7 @@ core, media = [], []
 for d, _, fs in os.walk(root):
     for f in fs:
         p = os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/")
-        if p.startswith(".") or p.endswith(".md") or p in ("sw.js", "sw.template.js", "build-sw.py") or "/." in p: continue
+        if p.startswith(".") or p.endswith(".md") or p in ("sw.js", "sw.template.js", "build-sw.py", "firestore.rules", "firebase.json", "firestore.indexes.json", "skills-lock.json") or "/." in p: continue
         (media if p.startswith("media/audio/") else core).append("./" + p)
 core.sort(); media.sort()
 h = hashlib.sha1()
