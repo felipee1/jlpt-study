@@ -162,10 +162,7 @@
       vm.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); vr.focus(); } });
       card.querySelector("#vform").onsubmit = (e) => { e.preventDefault(); check(false); };
       card.querySelector("#vskip").onclick = () => check(true);
-      /* traz o cartão para o topo antes de abrir o teclado (evita pulo de layout no iPhone) */
-      const tbh = (document.querySelector(".topbar") || {}).offsetHeight || 0; const top = card.getBoundingClientRect().top + window.scrollY - tbh - 8;
-      if (Math.abs(window.scrollY - top) > 4) window.scrollTo({ top: Math.max(0, top), behavior: "auto" });
-      if (!window.matchMedia("(hover: none)").matches || started) setTimeout(() => vm.focus({ preventScroll: true }), 50);
+      if (window.innerWidth > 680 && !window.matchMedia("(pointer: coarse)").matches) setTimeout(() => vm.focus({ preventScroll: true }), 50);
       started = true;
       upStats();
     }
@@ -206,10 +203,7 @@
       };
       const nb = res.querySelector("#vnext"); nb.onclick = next;
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-      /* depois que o teclado fecha, mostra o veredito logo abaixo da palavra */
-      setTimeout(() => { const vd = res.querySelector(".verdict") || res; const tb = document.querySelector(".topbar"); const y = vd.getBoundingClientRect().top + window.scrollY - (tb ? tb.offsetHeight : 0) - 12; window.scrollTo({ top: Math.max(0, y), behavior: "smooth" }); }, 280);
       upStats();
-      res.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
     mount(node);
     next();

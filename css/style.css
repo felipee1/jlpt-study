@@ -526,6 +526,7 @@ main { max-width: 860px; margin: 0 auto; padding: 22px 16px 96px; outline: none;
 
 /* ---------- home: hero, post-its, espiral ---------- */
 .page-head { margin-bottom: 18px; }
+.page-head h1 { line-height: 1.38; }
 .page-head p { color: var(--ink-2); max-width: 64ch; margin-top: 8px; }
 
 .hero-card {
@@ -947,7 +948,7 @@ table.hist th { color: var(--muted); font-weight: 700; font-size: .75rem; }
 /* ---------- treino livre e analytics ---------- */
 .pgroups { display: grid; gap: 12px; }
 .pgroup { border: 1.5px solid var(--border-soft); border-radius: 12px; padding: 12px 14px; background: var(--sheet-2); }
-.pgroup-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.pgroup-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .pgroup-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .pgroup-check input { width: 18px; height: 18px; }
 .ptypes { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1045,8 +1046,15 @@ table.hist th { color: var(--muted); font-weight: 700; font-size: .75rem; }
   .sug-card { padding: 14px; }
 }
 
-@media (max-width: 400px) {
-  .brand-text strong { font-size: 0.88rem; }
+@media (max-width: 440px) {
+  .topbar { padding: 7px 10px; gap: 6px; }
+  .brand { gap: 7px; }
+  .brand-icon { width: 32px; height: 32px; }
+  .brand-text strong { font-size: 0.84rem; overflow: hidden; text-overflow: ellipsis; }
+  .iconbtn { min-width: 32px; height: 32px; padding: 0 5px; }
+  .exam-head .timer { font-size: 0.84rem; padding: 4px 7px; }
+  .exam-head #pauseBtn, .exam-head #sheetBtn { min-width: 32px; padding: 0 6px; }
+  .exam-head .btn.sm { padding: 5px 8px; font-size: 0.78rem; }
   .seg label { padding: 6px 9px; font-size: 0.8rem; }
 }
 

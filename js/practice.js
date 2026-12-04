@@ -140,7 +140,7 @@
               <input type="checkbox" data-group="${g.id}" ${allOn ? "checked" : ""}>
               <span><b>${esc(g.label)}</b> <small class="muted" lang="ja">${esc(g.ja)}</small></span>
             </label>
-            <span class="small muted">${g.types.filter((t) => selected.has(t)).length}/${g.types.length} tipos</span>
+            <span class="small muted" data-group-cnt="${g.id}">${g.types.filter((t) => selected.has(t)).length}/${g.types.length} tipos</span>
           </div>
           <div class="ptypes">${chips}</div>
         </div>`;
@@ -185,6 +185,34 @@
         </div>
       </section>`);
 
+      function syncSetupUI() {
+        GROUPS.forEach((g) => {
+          const cb = node.querySelector(`input[data-group="${g.id}"]`);
+          const someOn = g.types.some((t) => selected.has(t));
+          const allOn = g.types.every((t) => selected.has(t));
+          if (cb) {
+            cb.checked = allOn;
+            cb.indeterminate = someOn && !allOn;
+          }
+          const cntEl = node.querySelector(`[data-group-cnt="${g.id}"]`);
+          if (cntEl) cntEl.textContent = `${g.types.filter((t) => selected.has(t)).length}/${g.types.length} tipos`;
+        });
+        node.querySelectorAll(".ptype-chip").forEach((b) => {
+          const t = b.dataset.type;
+          const on = selected.has(t);
+          b.classList.toggle("on", on);
+          b.setAttribute("aria-pressed", on);
+          const cnt = poolAll.filter((it) => it.type === t && (source !== "oficial" || it.origin === "oficial")).length;
+          const cntSpan = b.querySelector(".cnt");
+          if (cntSpan) cntSpan.textContent = cnt;
+        });
+        const avail = filteredPool().length;
+        const pill = node.querySelector("#availPill");
+        if (pill) pill.textContent = `${avail} questões disponíveis`;
+        const startBtn = node.querySelector("#startPractice");
+        if (startBtn) startBtn.disabled = !avail;
+      }
+
       GROUPS.forEach((g) => {
         const cb = node.querySelector(`input[data-group="${g.id}"]`);
         const someOn = g.types.some((t) => selected.has(t));
@@ -194,7 +222,7 @@
           if (cb.checked) g.types.forEach((t) => selected.add(t));
           else g.types.forEach((t) => selected.delete(t));
           savePrefs();
-          renderSetup();
+          syncSetupUI();
         };
       });
       node.querySelectorAll(".ptype-chip").forEach((b) => {
@@ -202,12 +230,12 @@
           const t = b.dataset.type;
           if (selected.has(t)) selected.delete(t); else selected.add(t);
           savePrefs();
-          renderSetup();
+          syncSetupUI();
         };
       });
-      node.querySelector("#selAll").onclick = () => { ALL_TYPES.forEach((t) => selected.add(t)); savePrefs(); renderSetup(); };
-      node.querySelector("#selNone").onclick = () => { selected.clear(); savePrefs(); renderSetup(); };
-      node.querySelectorAll("input[name=psrc]").forEach((i) => i.onchange = () => { source = i.value; savePrefs(); renderSetup(); });
+      node.querySelector("#selAll").onclick = () => { ALL_TYPES.forEach((t) => selected.add(t)); savePrefs(); syncSetupUI(); };
+      node.querySelector("#selNone").onclick = () => { selected.clear(); savePrefs(); syncSetupUI(); };
+      node.querySelectorAll("input[name=psrc]").forEach((i) => i.onchange = () => { source = i.value; savePrefs(); syncSetupUI(); });
       node.querySelectorAll("input[name=pord]").forEach((i) => i.onchange = () => { orderMode = i.value; savePrefs(); });
       node.querySelector("#startPractice").onclick = () => {
         const pool = filteredPool();
@@ -402,7 +430,6 @@
             </div>`;
           fb.querySelector("#pNext").onclick = nextQuestion;
           fb.querySelector("#pEndNow").onclick = finishSession;
-          fb.scrollIntoView({ behavior: "smooth", block: "nearest" });
         }
 
         mount(node);

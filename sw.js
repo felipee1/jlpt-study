@@ -1,6 +1,6 @@
 /* Service worker — gerado por build-sw.py (não edite sw.js à mão; edite sw.template.js).
    Funciona offline: arquivos do site em cache na instalação; áudios baixados em segundo plano. */
-const VERSION = "290200dbba";
+const VERSION = "d242aee1ff";
 const CORE = [
  "./",
  "./css/style.css",

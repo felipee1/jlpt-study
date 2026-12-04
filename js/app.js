@@ -304,26 +304,32 @@
   if (tbtn) tbtn.onclick = () => { const order = ["auto", "light", "dark"]; const t = settings().theme || "auto"; saveSet({ theme: order[(order.indexOf(t) + 1) % 3] }); applyPrefs(); syncPrefRadios(); toast("Tema: " + ({ auto: "automático", light: "claro", dark: "escuro" })[settings().theme]); };
   function syncPrefRadios() { const st = settings(); document.querySelectorAll("input[name=theme]").forEach((i) => (i.checked = i.value === (st.theme || "auto"))); document.querySelectorAll("input[name=furi]").forEach((i) => (i.checked = (i.value === "1") === (st.furi !== false))); }
   function currentViewName() { return (location.hash.replace(/^#\/?/, "").split("/")[0]) || "home"; }
+  let preserveNextScroll = false;
   function route() {
     clearTimers();
+    const keepScroll = preserveNextScroll;
+    preserveNextScroll = false;
     const h = location.hash.replace(/^#\/?/, "");
     const [view, arg] = h.split("/");
     const navKey = ["dashboard", "vocab", "practice", "suggestions"].includes(view) ? view : "home";
     document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === navKey));
+    const m = (n) => mount(n, { scroll: !keepScroll });
     if (view === "exam") return viewExam();
     if (view === "result" && arg) return viewResult(arg);
     if (view === "dashboard") return viewDashboard(arg);
-    if (view === "vocab") return window.viewVocab(mount, el);
-    if (view === "practice" && window.viewPractice) return window.viewPractice(mount, el, arg);
-    if (view === "suggestions" && window.viewSuggestions) return window.viewSuggestions(mount, el);
-    return viewHome();
+    if (view === "vocab") return window.viewVocab(m, el);
+    if (view === "practice" && window.viewPractice) return window.viewPractice(m, el, arg);
+    if (view === "suggestions" && window.viewSuggestions) return window.viewSuggestions(m, el);
+    return viewHome(keepScroll);
   }
   window.addEventListener("hashchange", route);
   function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
   const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let headRO = null;
-  function mount(node) {
-    $app.innerHTML = ""; $app.appendChild(node); window.scrollTo(0, 0);
+  function mount(node, opts = {}) {
+    const prevY = window.scrollY;
+    $app.innerHTML = ""; $app.appendChild(node);
+    if (opts.scroll === false) window.scrollTo(0, prevY); else window.scrollTo(0, 0);
     const head = node.querySelector(".exam-head");
     document.body.classList.toggle("exam-mode", !!head);
     if (headRO) { headRO.disconnect(); headRO = null; }
@@ -375,7 +381,7 @@
   }
 
   /* ================= HOME ================= */
-  function viewHome() {
+  function viewHome(keepScroll) {
     const st = settings();
     const cur = store.get(LS_CUR, null);
     const hist = history();
@@ -497,7 +503,7 @@
     rate.oninput = () => { node.querySelector("#rateVal").textContent = rate.value + "×"; saveSet({ rate: +rate.value }); };
     node.querySelector("#testVoice").onclick = () => TTS.play([["F", "こんにちは。日本語{にほんご}の テストを はじめます。"], ["M", "はい、よろしく おねがいします。"]]);
     node.querySelector("#resetSeen").onclick = () => { if (confirm("Zerar a contagem? O sorteio volta a considerar todas as questões como novas.")) { store.del(LS_SEEN); route(); } };
-    mount(node);
+    mount(node, { scroll: !keepScroll });
     showVoiceInfo(node.querySelector("#voiceInfo"));
   }
   function getExamTitle(obj) { const e = getExam(obj); return e ? e.title : ""; }
@@ -723,7 +729,7 @@
     function updProgress() {
       const done = items.filter((i) => cur.answers[i.id] !== undefined).length;
       node.querySelector("#prog").style.width = (done / items.length) * 100 + "%";
-      node.querySelector("#cnt").textContent = `${done}/${items.length} respondidas`;
+      node.querySelector("#cnt").textContent = `${done}/${items.length} resp.`;
       nav.querySelectorAll("a").forEach((a) => a.classList.toggle("done", cur.answers[a.dataset.id] !== undefined));
       if (!sheet.hidden) drawSheet();
     }
@@ -1112,7 +1118,7 @@
       if (reason === "sync_done" || reason === "auth") {
         applyPrefs();
         const v = currentViewName();
-        if (["home", "dashboard", "suggestions"].includes(v)) route();
+        if (["home", "dashboard", "suggestions"].includes(v)) { preserveNextScroll = true; route(); }
       }
     });
     window.N5Cloud.init();
